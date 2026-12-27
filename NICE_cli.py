@@ -1,14 +1,14 @@
-"""Command-line NIRCam completeness calculator.
+"""Command-line NIRCam Imaging Completeness Estimator (NICE)
 
 Examples:
   # Mode 1: 50% completeness magnitude
-  python3 calc_cli.py --mode 1 --filter F090W --size 0.1 --background 0.3 --exposure 1000
+  python3 NICE_cli.py --mode 1 --filter F090W --size 0.1 --background 0.3 --exposure 1000
 
   # Mode 2: completeness percentage at a given magnitude
-  python3 calc_cli.py --mode 2 --filter F090W --size 0.1 --background 0.3 --exposure 1000 --mag 26
+  python3 NICE_cli.py --mode 2 --filter F090W --size 0.1 --background 0.3 --exposure 1000 --mag 26
 
   # Mode 2 raw (un-normalized, plateau below 100%)
-  python3 calc_cli.py --mode 2 --filter F090W --size 0.1 --background 0.3 --exposure 1000 --mag 26 --raw
+  python3 NICE_cli.py --mode 2 --filter F090W --size 0.1 --background 0.3 --exposure 1000 --mag 26 --raw
 """
 
 import os
@@ -29,6 +29,19 @@ def load_coefficients():
 def load_shape_params():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     return pd.read_csv(os.path.join(script_dir, "shape_params.csv"))
+
+
+def range_warnings(filt, exposure_time, background, df):
+    """Notes for inputs outside the background or exposure range of the filter's fit."""
+    row = df[df['filter'] == filt].iloc[0]
+    notes = []
+    if not (row['bg_min'] <= background <= row['bg_max']):
+        notes.append(f"background {background:g} MJy/sr is outside the {filt} fitted range "
+                     f"of {row['bg_min']:.3f}-{row['bg_max']:.3f} MJy/sr; extrapolated.")
+    if not (row['exp_min'] <= exposure_time <= row['exp_max']):
+        notes.append(f"exposure time {exposure_time:g} s is outside the {filt} fitted range "
+                     f"of {row['exp_min']:.0f}-{row['exp_max']:.0f} s; extrapolated.")
+    return notes
 
 
 def erfc_curve(x, d0, p, p1, p2, p3):
@@ -118,7 +131,7 @@ def completeness_percent_err(filt, exposure_time, background, size, mag, coef_df
 
 
 def main():
-    parser = argparse.ArgumentParser(description="NIRCam completeness calculator (CLI)")
+    parser = argparse.ArgumentParser(description="NIRCam Imaging Completeness Estimator (NICE), command line")
     parser.add_argument('--mode', type=int, choices=[1, 2], required=True,
                         help="1 = 50%% completeness magnitude, 2 = completeness percent at a magnitude")
     parser.add_argument('--filter', required=True, choices=FILTERS, dest='filt')
@@ -137,11 +150,14 @@ def main():
         parser.error("exposure must be positive")
 
     coef = load_coefficients()
+    notes = range_warnings(args.filt, args.exposure, args.background, coef)
 
     if args.mode == 1:
         mag = completeness_mag(args.filt, args.exposure, args.background, args.size, coef)
         err = completeness_mag_err(args.filt, args.exposure, args.background, args.size, coef)
         print(f"50% completeness magnitude: {mag:.2f} +/- {err:.2f}")
+        for n in notes:
+            print(f"Note: {n}")
     else:
         if args.mag is None:
             parser.error("--mag is required for mode 2")
@@ -155,6 +171,8 @@ def main():
         line = f"Completeness at mag {args.mag:g}{tag}: {pct:.1f}% +/- {err:.1f}%"
         if args.mag < 20 or args.mag > 32:
             line += f"\nNote: magnitude {args.mag:g} is outside the tested range of 20-32; extrapolated."
+        for n in notes:
+            line += f"\nNote: {n}"
         print(line)
 
 

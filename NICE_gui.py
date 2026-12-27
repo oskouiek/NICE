@@ -24,6 +24,19 @@ def load_shape_params():
     return pd.read_csv(csv_path)
 
 
+def range_warnings(filt, exposure_time, background, df):
+    """Notes for inputs outside the background or exposure range of the filter's fit."""
+    row = df[df['filter'] == filt].iloc[0]
+    notes = []
+    if not (row['bg_min'] <= background <= row['bg_max']):
+        notes.append(f"background {background:g} MJy/sr is outside the {filt} fitted range "
+                     f"of {row['bg_min']:.3f}-{row['bg_max']:.3f} MJy/sr; extrapolated.")
+    if not (row['exp_min'] <= exposure_time <= row['exp_max']):
+        notes.append(f"exposure time {exposure_time:g} s is outside the {filt} fitted range "
+                     f"of {row['exp_min']:.0f}-{row['exp_max']:.0f} s; extrapolated.")
+    return notes
+
+
 def erfc_curve(x, d0, p, p1, p2, p3):
     from scipy import special
     return 0.5 * d0 * special.erfc(p * (x - p1)) * p2 + p3
@@ -204,6 +217,7 @@ class MagnitudeCalculatorTab(QWidget):
 
         self.output_label = QLabel("Output will be displayed here")
         self.output_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.output_label.setWordWrap(True)
         self.output_label.setStyleSheet("font-weight: bold; font-size: 16px; color: #FFFFFF;")
 
         layout.addWidget(filter_label,        0, 0)
@@ -233,7 +247,10 @@ class MagnitudeCalculatorTab(QWidget):
 
             result = completeness_mag(filt, exposure_time, background, size, self.df)
             err = completeness_mag_err(filt, exposure_time, background, size, self.df)
-            self.output_label.setText(f"50% Completeness Mag: {result:.2f} \u00b1 {err:.2f}")
+            text = f"50% Completeness Mag: {result:.2f} \u00b1 {err:.2f}"
+            for n in range_warnings(filt, exposure_time, background, self.df):
+                text += f"\n(Note: {n})"
+            self.output_label.setText(text)
 
         except ValueError:
             self.output_label.setText("Please enter valid numbers.")
@@ -288,6 +305,7 @@ class ProbabilityCalculatorTab(QWidget):
 
         self.output_label = QLabel("Output will be displayed here")
         self.output_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.output_label.setWordWrap(True)
         self.output_label.setStyleSheet("font-weight: bold; font-size: 16px; color: #FFFFFF;")
 
         layout.addWidget(filter_label,        0, 0)
@@ -327,14 +345,13 @@ class ProbabilityCalculatorTab(QWidget):
             pct_err = completeness_percent_err(filt, exposure_time, background, size, mag,
                                                self.coef_df, self.shape_df)
 
+            text = f"Completeness: {pct:.1f}% \u00b1 {pct_err:.1f}%"
             if mag < 20 or mag > 32:
-                self.output_label.setText(
-                    f"Completeness: {pct:.1f}% \u00b1 {pct_err:.1f}%\n"
-                    f"(Note: magnitude {mag:g} is outside the tested range of 20–32;\n"
-                    f"result is extrapolated.)"
-                )
-            else:
-                self.output_label.setText(f"Completeness: {pct:.1f}% \u00b1 {pct_err:.1f}%")
+                text += (f"\n(Note: magnitude {mag:g} is outside the tested range of 20–32;\n"
+                         f"result is extrapolated.)")
+            for n in range_warnings(filt, exposure_time, background, self.coef_df):
+                text += f"\n(Note: {n})"
+            self.output_label.setText(text)
 
         except ValueError:
             self.output_label.setText("Please enter valid numbers.")
@@ -343,7 +360,7 @@ class ProbabilityCalculatorTab(QWidget):
 class MainWindow(QTabWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("NIRCam Completeness Calculator")
+        self.setWindowTitle("NIRCam Imaging Completeness Estimator (NICE)")
         df = load_coefficients()
         shape_df = load_shape_params()
         self.magnitude_tab = MagnitudeCalculatorTab(df)

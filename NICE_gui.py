@@ -37,9 +37,9 @@ def range_warnings(filt, exposure_time, background, df):
     return notes
 
 
-def erfc_curve(x, d0, p, p1, p2, p3):
+def erfc_curve(x, amp, p, p1, p3):
     from scipy import special
-    return 0.5 * d0 * special.erfc(p * (x - p1)) * p2 + p3
+    return 0.5 * amp * special.erfc(p * (x - p1)) + p3
 
 
 def completeness_percent(filt, exposure_time, background, size, mag, coef_df, shape_df,
@@ -47,7 +47,7 @@ def completeness_percent(filt, exposure_time, background, size, mag, coef_df, sh
     """Completeness percentage for an object of given magnitude.
 
     Midpoint (p1) comes from the model; the other erfc shape parameters are
-    interpolated across radius from shape_params.csv.
+    interpolated across radius for the chosen filter from shape_params.csv.
 
     If remove_confusion is True, the percentage is divided by the bright-end
     plateau height, so the plateau becomes 100%. This reports detection
@@ -55,28 +55,28 @@ def completeness_percent(filt, exposure_time, background, size, mag, coef_df, sh
     suppression removed.
     """
     m50 = completeness_mag(filt, exposure_time, background, size, coef_df)
-    radii = shape_df['radius'].values
+    sub = shape_df[shape_df['filter'] == filt].sort_values('radius')
+    radii = sub['radius'].values
     lr = np.log10(np.clip(size, radii.min(), radii.max()))
-    d0 = np.interp(lr, np.log10(radii), shape_df['d0'].values)
-    p  = np.interp(lr, np.log10(radii), shape_df['p'].values)
-    p2 = np.interp(lr, np.log10(radii), shape_df['p2'].values)
-    p3 = np.interp(lr, np.log10(radii), shape_df['p3'].values)
+    amp = np.interp(lr, np.log10(radii), sub['amp'].values)
+    p = np.interp(lr, np.log10(radii), sub['p'].values)
+    p3 = np.interp(lr, np.log10(radii), sub['p3'].values)
 
     # p1 (erfc center) is not the true-50% crossing when the plateau < 100.
     # Solve for the p1 that puts the true-50% crossing at m50.
     from scipy.special import erfcinv
-    val = (50.0 - p3) / (0.5 * d0 * p2)
+    val = (50.0 - p3) / (0.5 * amp)
     if 0 < val < 2:
         p1 = m50 - erfcinv(val) / p
     else:
         p1 = m50
 
-    pct = erfc_curve(mag, d0, p, p1, p2, p3)
+    pct = erfc_curve(mag, amp, p, p1, p3)
 
     if remove_confusion:
         # plateau at bright end, floor at faint end
-        plateau = erfc_curve(p1 - 10, d0, p, p1, p2, p3)
-        floor = erfc_curve(p1 + 10, d0, p, p1, p2, p3)
+        plateau = erfc_curve(p1 - 10, amp, p, p1, p3)
+        floor = erfc_curve(p1 + 10, amp, p, p1, p3)
         if plateau > floor:
             pct = (pct - floor) / (plateau - floor) * 100.0
 
@@ -89,38 +89,36 @@ def completeness_percent_err(filt, exposure_time, background, size, mag, coef_df
     Monte Carlo over both the midpoint uncertainty (dominates near the steep
     part of the curve) and the shape-parameter spreads (dominate near the
     plateau, where field-to-field confusion makes the height uncertain)."""
-    radii = shape_df['radius'].values
+    sub = shape_df[shape_df['filter'] == filt].sort_values('radius')
+    radii = sub['radius'].values
     lr = np.log10(np.clip(size, radii.min(), radii.max()))
     logr = np.log10(radii)
 
     m50 = completeness_mag(filt, exposure_time, background, size, coef_df)
     p1_err = completeness_mag_err(filt, exposure_time, background, size, coef_df)
 
-    d0 = np.interp(lr, logr, shape_df['d0'].values)
-    p  = np.interp(lr, logr, shape_df['p'].values)
-    p2 = np.interp(lr, logr, shape_df['p2'].values)
-    p3 = np.interp(lr, logr, shape_df['p3'].values)
+    amp = np.interp(lr, logr, sub['amp'].values)
+    p = np.interp(lr, logr, sub['p'].values)
+    p3 = np.interp(lr, logr, sub['p3'].values)
 
     # solve for the erfc center that puts the true-50% crossing at m50
     from scipy.special import erfcinv
-    val = (50.0 - p3) / (0.5 * d0 * p2)
+    val = (50.0 - p3) / (0.5 * amp)
     if 0 < val < 2:
         p1 = m50 - erfcinv(val) / p
     else:
         p1 = m50
-    d0_s = np.interp(lr, logr, shape_df['d0_std'].values)
-    p_s  = np.interp(lr, logr, shape_df['p_std'].values)
-    p2_s = np.interp(lr, logr, shape_df['p2_std'].values)
-    p3_s = np.interp(lr, logr, shape_df['p3_std'].values)
+    amp_s = np.interp(lr, logr, sub['amp_std'].values)
+    p_s = np.interp(lr, logr, sub['p_std'].values)
+    p3_s = np.interp(lr, logr, sub['p3_std'].values)
 
     rng = np.random.default_rng(0)
     n = 2000
     samples = erfc_curve(
         mag,
-        rng.normal(d0, d0_s, n),
-        rng.normal(p,  p_s,  n),
+        rng.normal(amp, amp_s, n),
+        rng.normal(p, p_s, n),
         rng.normal(p1, p1_err, n),
-        rng.normal(p2, p2_s, n),
         rng.normal(p3, p3_s, n),
     )
     samples = np.clip(samples, 0.0, 100.0)

@@ -35,7 +35,7 @@ CLI, you can skip PyQt6 and install just numpy, pandas, and scipy.
 - `NICE_gui.py` — graphical calculator
 - `NICE_cli.py` — command-line calculator
 - `coefficients.csv` — model coefficients per filter and radius
-- `shape_params.csv` — completeness-curve shape parameters per radius
+- `shape_params.csv` — completeness-curve shape parameters per filter and radius
 - `requirements.txt` — Python dependencies
 
 Both `.csv` files must stay in the same folder as the scripts.
